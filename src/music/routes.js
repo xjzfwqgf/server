@@ -11,7 +11,9 @@
  * 前端 Music.vue 原本就读 `json.code === 0` / `json.data.items`，改造成本最低。
  *
  * 鉴权分层：
- *   tracks / lyrics / meta / status → requireAuth（与 /music 路由的 meta.auth 一致）
+ *   tracks / lyrics（GET）→ 公开：站点已改为纯公开曲库，无登录态；
+ *     两者只回曲目元数据与歌词，不含用户隐私
+ *   meta / status / lyrics（POST）→ requireAuth（新前端未使用，保留给运维脚本）
  *   kugou/*、download/* → requireAdmin（酷狗账号全站共用一份，
  *     放开给任意登录用户就等于谁都能覆盖别人的账号）
  *   stream / cover 另有 ?exp&sig 签名校验（<audio>/<img> 带不了 Authorization 头）
@@ -80,7 +82,6 @@ let syncing = false
  */
 router.get(
   '/tracks',
-  requireAuth,
   ah(async (req, res) => {
     const binding = await getBinding()
     const bound = !!binding?.token
@@ -141,9 +142,9 @@ router.get(
  *   3. 酷狗 /song/url 拿到的上游地址（需要 KuGouMusicApi 在线）
  *   4. 都没有 → 404 JSON
  *
- * ⚠️ 这里**不挂 requireAuth**：`<audio>` 无法携带 Authorization 头，
- * 鉴权完全靠签名。而签名只有登录用户调 /tracks 时才拿得到，所以「持有有效签名」
- * 已经等价于「通过过站点鉴权」。
+ * ⚠️ 这里**不挂鉴权**：`<audio>` 无法携带 Authorization 头，鉴权完全靠签名。
+ * 站点改为公开曲库后 /tracks 本身也公开，所以签名的作用是「短期、不可枚举的媒体地址」
+ * 而不是用户鉴权 —— 仍然值得保留，避免音频 URL 被长期盗链。
  */
 router.get(
   '/stream/:filename',
@@ -261,9 +262,9 @@ router.get(
 // ---------------------------------------------------------------- 歌词
 
 /**
- * 歌词走 requireAuth 而非签名：`<music-player>` 的 fetchLyrics 用的是
- * `lyric-url` 模板 + `{filename}` 替换（dist/musicplayer.js:933），URL 在
- * 前端拼不出来带签名的版本，但**它会带 Authorization 头**（:934），所以走登录态即可。
+ * 歌词 GET 公开（纯展示数据，新前端直接 fetch）；写入仍要求登录态。
+ * 旧 `<music-player>` 的 fetchLyrics 用 `lyric-url` 模板 + `{filename}` 替换，
+ * 但自研 shim 不再自己抓歌词，由页面调用本接口后 `setLyrics([{time,text}])`。
  */
 async function loadTrack(filename, res) {
   if (!isAudioName(filename)) {
@@ -280,7 +281,6 @@ async function loadTrack(filename, res) {
 
 router.get(
   '/lyrics/:filename',
-  requireAuth,
   ah(async (req, res) => {
     const track = await loadTrack(String(req.params.filename), res)
     if (!track) return
